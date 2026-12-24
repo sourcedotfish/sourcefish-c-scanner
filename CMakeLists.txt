@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(territory-c-scanner LANGUAGES C CXX)
+project(sourcefish-c-scanner LANGUAGES C CXX)
 
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
@@ -14,19 +14,19 @@ message(STATUS "LLVM ${LLVM_PACKAGE_VERSION} in ${LLVM_DIR}, Clang in ${Clang_DI
 # where the compiler's own headers are, unless --resource-dir says
 set(CLANG_RESOURCE_DIR "${LLVM_LIBRARY_DIR}/clang/${LLVM_VERSION_MAJOR}" CACHE PATH "Clang resource directory")
 
-add_executable(territory-c-scanner
+add_executable(sourcefish-c-scanner
   src/main.cpp
   src/files.cpp
   src/output.cpp
   src/plan.cpp
   src/scan.cpp
 )
-target_compile_features(territory-c-scanner PRIVATE cxx_std_17)
-target_compile_options(territory-c-scanner PRIVATE -fno-rtti -Wall -Wno-unused-parameter)
-target_compile_definitions(territory-c-scanner PRIVATE CLANG_RESOURCE_DIR="${CLANG_RESOURCE_DIR}")
-target_include_directories(territory-c-scanner SYSTEM PRIVATE ${CLANG_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
+target_compile_features(sourcefish-c-scanner PRIVATE cxx_std_17)
+target_compile_options(sourcefish-c-scanner PRIVATE -fno-rtti -Wall -Wno-unused-parameter)
+target_compile_definitions(sourcefish-c-scanner PRIVATE CLANG_RESOURCE_DIR="${CLANG_RESOURCE_DIR}")
+target_include_directories(sourcefish-c-scanner SYSTEM PRIVATE ${CLANG_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
 separate_arguments(LLVM_DEFS NATIVE_COMMAND "${LLVM_DEFINITIONS}")
-target_compile_definitions(territory-c-scanner PRIVATE ${LLVM_DEFS})
+target_compile_definitions(sourcefish-c-scanner PRIVATE ${LLVM_DEFS})
 
 option(STATIC_CLANG "Link Clang and LLVM in: no libraries to install next to the scanner, and faster" ON)
 if(STATIC_CLANG)
@@ -40,11 +40,11 @@ if(STATIC_CLANG)
       set_target_properties(${lib} PROPERTIES INTERFACE_LINK_LIBRARIES "${needs}")
     endif()
   endforeach()
-  target_link_libraries(territory-c-scanner PRIVATE
+  target_link_libraries(sourcefish-c-scanner PRIVATE
     clangIndex clangFrontend clangTooling clangDriver clangSerialization clangParse clangSema
     clangAnalysis clangAST clangLex clangBasic ${LLVM_LIBS})
 else()
-  target_link_libraries(territory-c-scanner PRIVATE clang-cpp LLVM)
+  target_link_libraries(sourcefish-c-scanner PRIVATE clang-cpp LLVM)
 endif()
 
-install(TARGETS territory-c-scanner)
+install(TARGETS sourcefish-c-scanner)

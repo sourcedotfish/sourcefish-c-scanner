@@ -50,7 +50,7 @@ void Shared::log(const Twine &message) {
 }
 
 [[noreturn]] static void die(const Twine &message) {
-  errs() << "territory-c-scanner: " << message << "\n";
+  errs() << "sourcefish-c-scanner: " << message << "\n";
   exit(1);
 }
 

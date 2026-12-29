@@ -12,6 +12,7 @@
 #include "llvm/Support/Format.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/Process.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <atomic>
@@ -42,11 +43,74 @@ static cl::opt<unsigned> setgidOpt("setgid", cl::desc("group to run as"), cl::in
 static std::mutex logMutex;
 static std::unique_ptr<raw_fd_ostream> logFile;
 
+// How far the scan is: on a terminal a line below the log that is written over,
+// elsewhere a line of the log now and then.
+class Progress {
+  using Clock = std::chrono::steady_clock;
+  const bool terminal = sys::Process::StandardErrIsDisplayed() && StringRef(getenv("TERM") ? getenv("TERM") : "dumb") != "dumb";
+  size_t done = 0, total = 0;
+  Clock::time_point began, shown;
+  std::string line;
+
+public:
+  // all with logMutex held
+  void clear() { if (!line.empty()) errs() << "\r\x1b[K"; }
+  void draw() { errs() << line; }
+
+  void begin(size_t units) {
+    total = units;
+    began = shown = Clock::now();
+    if (terminal) show("scanning 0/" + std::to_string(total));
+  }
+
+  // The line to log, if it is time for one.
+  std::string step() {
+    done++;
+    auto now = Clock::now();
+    if (now - shown < (terminal ? std::chrono::milliseconds(100) : std::chrono::seconds(30)) && (!terminal || done < total)) return "";
+    shown = now;
+    std::string text;
+    raw_string_ostream os(text);
+    os << "scanning " << done << "/" << total << " (" << done * 100 / total << "%)";
+    double elapsed = std::chrono::duration<double>(now - began).count();
+    // the first units tell little: they wait for the shared headers
+    if (elapsed > 5 && done >= 20 && done * 100 >= total && done < total) {
+      unsigned left = elapsed / done * (total - done);
+      os << ", about ";
+      if (left < 60) os << left + 1 << " s left";
+      else os << (left + 30) / 60 << " min left";
+    }
+    if (!terminal) return verbose ? "" : text;
+    show(text);
+    return "";
+  }
+
+  void show(const std::string &text) {
+    if (!terminal) return;
+    clear();
+    line = text;
+    draw();
+  }
+};
+
+static Progress progress;
+
+static void writeLog(const std::string &line) {
+  progress.clear();
+  errs() << line;
+  progress.draw();
+  if (logFile) { *logFile << line; logFile->flush(); }
+}
+
 void Shared::log(const Twine &message) {
   std::string line = (logPrefix + message + "\n").str();
   std::lock_guard<std::mutex> l(logMutex);
-  errs() << line;
-  if (logFile) { *logFile << line; logFile->flush(); }
+  writeLog(line);
+}
+
+static void withProgress(function_ref<void()> f) {
+  std::lock_guard<std::mutex> l(logMutex);
+  f();
 }
 
 [[noreturn]] static void die(const Twine &message) {
@@ -181,6 +245,7 @@ int main(int argc, const char **argv) {
   std::mutex queue;
   std::condition_variable changed;
   size_t parsing = 0;
+  withProgress([&] { progress.begin(unitCount); });
   inThreads(unitCount, [&](Shared &shared) {
     std::unique_lock<std::mutex> l(queue);
     auto pop = [](std::vector<int> &v) { int i = v.back(); v.pop_back(); return i; };
@@ -189,6 +254,9 @@ int main(int argc, const char **argv) {
         int unit = pop(ready.empty() ? alone : ready), h = plan.units[unit].headers;
         l.unlock();
         scan(shared, unit, true);
+        withProgress([&] {
+          if (std::string line = progress.step(); !line.empty()) writeLog(line + "\n");
+        });
         l.lock();
         if (h >= 0 && --left[h] == 0) SmallVector<char, 0>().swap(plan.headers[h].parsed);
       } else if (!headers.empty()) {
@@ -236,7 +304,9 @@ int main(int argc, const char **argv) {
                Twine(unshared.load()) + " units did not work with theirs");
 
   double parsed = seconds();
+  withProgress([] { progress.show("writing the output"); });
   output.finish(files, symbols, threads);
+  withProgress([] { progress.show(""); });
   std::string summary;
   raw_string_ostream(summary) << "scanned " << commands.size() - failures << " of " << commands.size() << " units in "
                               << format("%.1f", parsed) << " s, wrote " << output.fileCount() << " files, " << output.nodeCount
